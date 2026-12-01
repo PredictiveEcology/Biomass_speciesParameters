@@ -49,9 +49,10 @@ defineModule(sim, list(
                                  "LANDIS-II Biomass Succession. The per-species growth-curve parameters",
                                  "(`growthcurve`, `mortalityshape`, etc.) are written to `species` regardless.",
                                  "Default `FALSE` preserves the standard behaviour.")),
-    defineParameter("maxBInFactorial", "integer", 5000L, NA, NA,
-                    desc = paste("The arbitrary maximum biomass for the factorial simulations.",
-                                 "This is a per-species maximum within a pixel")),
+    defineParameter("maxBInFactorial", "integer", NA_integer_, NA, NA,
+                    desc = paste("The maximum biomass for the factorial simulations.",
+                                 "This is a per-species maximum within a pixel.",
+                                 "Must match `Biomass_speciesFactorial`. If `NA`, `meanEcoMaxB` (from that module) is used, or 5000 if it is absent.")),
     defineParameter("excludeBECzonesHybridSpruce", "character", c("BWBS", "SWB"), NA, NA,
                     desc = paste("BC BEC zones whose PSPs are NOT relabelled by `mergeHybridSprucePSP`:",
                                  "the boreal zones, where 'Picea glauca' is true white spruce.")),
@@ -169,6 +170,10 @@ defineModule(sim, list(
                               "by estimated values.",
                               "Default is from Dominic Cyr and Yan Boulanger's applications of LANDIS-II"),
                  sourceURL = "https://raw.githubusercontent.com/dcyr/LANDIS-II_IA_generalUseFiles/master/speciesTraits.csv"),
+    expectsInput("meanEcoMaxB", "integer",
+                 desc = paste("Mean `maxB` used in the factorial when `maxBInFactorial` is `NA`;",
+                              "created by `Biomass_speciesFactorial`."),
+                 sourceURL = NA),
     expectsInput("speciesEcoregion", "data.table",
                  desc = paste("Table of spatially-varying species traits (`maxB`, `maxANPP`,",
                               "`establishprob`), defined by species and `ecoregionGroup`).",
@@ -314,6 +319,13 @@ Init <- function(sim) {
     }
 
     paramCheckOtherMods(sim, "maxBInFactorial")
+    maxBInFactorial <- if (!is.na(P(sim)$maxBInFactorial)) {
+      as.integer(P(sim)$maxBInFactorial)
+    } else if (!is.null(sim$meanEcoMaxB)) {
+      sim$meanEcoMaxB
+    } else {
+      5000L ## previous default
+    }
     paramCheckOtherMods(sim, paramToCheck = "sppEquivCol", ifSetButDifferent = "error")
 
     ## 2025-10: removed deprecated package disk.frame, which no longer supports data.table syntax;
@@ -338,7 +350,7 @@ Init <- function(sim) {
     tempMaxB <- cohortDataFactorial |>
       dplyr::filter(pixelGroup %in% tempMaxB$pixelGroup) |>
       dplyr::group_by(pixelGroup, speciesCode) |>
-      dplyr::summarise(inflationFactor = P(sim)$maxBInFactorial / max(B)) |>
+      dplyr::summarise(inflationFactor = maxBInFactorial / max(B)) |>
       dplyr::collect()
 
     ## speciesTableFactorial sometimes doesn't have 'species' column (only 'speciesCode');
@@ -438,7 +450,7 @@ Init <- function(sim) {
       inflationFactorKey = tempMaxB,
       standAgesForFitting = P(sim)$standAgesForFitting,
       approach = P(sim)$speciesFittingApproach,
-      maxBInFactorial = P(sim)$maxBInFactorial
+      maxBInFactorial = maxBInFactorial
     ) |> Cache(
       omitArgs = c("GCs", "factorialTraits", "factorialBiomass"),
       .cacheExtra = cacheExtra,
@@ -527,8 +539,8 @@ Save <- function(sim) {
       speciesCode = unique(sim$sppEquiv[[P(sim)$sppEquivCol]]),
       ecoregionGroup = "x",
       establishprob = 0.5,
-      maxB = P(sim)$maxBInFactorial,
-      maxANPP = P(sim)$maxBInFactorial / 30,
+      maxB = if (is.na(P(sim)$maxBInFactorial)) 5000L else P(sim)$maxBInFactorial,
+      maxANPP = (if (is.na(P(sim)$maxBInFactorial)) 5000L else P(sim)$maxBInFactorial) / 30,
       year = 0
     )
   }
