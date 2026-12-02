@@ -51,7 +51,7 @@ defineModule(sim, list(
                                  "Default `FALSE` preserves the standard behaviour.")),
     defineParameter("maxBInFactorial", "integer", NA_integer_, NA, NA,
                     desc = paste("The maximum biomass for the factorial simulations.",
-                                 "This is a per-species maximum within a pixel.",
+                                 "A single value, used as `maxB` for every species (the cap on one species' biomass in a pixel).",
                                  "Must match `Biomass_speciesFactorial`. If `NA`, `meanEcoMaxB` (from that module) is used, or 5000 if it is absent.")),
     defineParameter("excludeBECzonesHybridSpruce", "character", c("BWBS", "SWB"), NA, NA,
                     desc = paste("BC BEC zones whose PSPs are NOT relabelled by `mergeHybridSprucePSP`:",
