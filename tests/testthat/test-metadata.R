@@ -19,6 +19,7 @@ test_that("inputs are the expected names and classes", {
     inputs[order(names(inputs))],
     c(BECzonesBC                 = "sf",
       cohortDataFactorial_path   = "fs_path",
+      meanEcoMaxB                = "integer",
       PSPgis_sppParams           = "sf",
       PSPmeasure_sppParams       = "data.table",
       PSPplot_sppParams          = "data.table",
