@@ -8,6 +8,7 @@ prepPSPaNPP <- function(studyAreaANPP, PSPgis, PSPmeasure, PSPplot, sppEquivLong
     studyAreaANPP <- st_transform(x = studyAreaANPP, crs = st_crs(PSPgis))
     message(cli::col_yellow("Filtering PSPs for ANPP to study Area..."))
     PSP_sa <- PSPgis[studyAreaANPP,] |>
+      as.data.table() |> # PSPgis may be a plain sf data.frame, which setkey() rejects
       setkey(OrigPlotID1)
     message(cli::col_yellow(paste0("There are "), nrow(PSP_sa), " PSPs in your study area"))
     if (nrow(PSP_sa) == 0) {
@@ -394,7 +395,39 @@ limitToSpeciesLongevity <- function(newTraits, speciesTable) {
   newTraits[speciesTableNew, on = c("species", "longevity")]
 }
 
-buildModels <- function(species, psp, speciesEquiv, sppCol, minSize, q) {
+## Seed the RNG and return a function that restores the caller's RNG state (call it on exit), so a
+## function's random draws neither depend on nor change the RNG stream it was called from.
+localSeed <- function(seed) {
+  hadSeed <- exists(".Random.seed", envir = globalenv(), inherits = FALSE)
+  oldSeed <- if (hadSeed) get(".Random.seed", envir = globalenv(), inherits = FALSE)
+  set.seed(seed)
+  function() {
+    if (hadSeed) {
+      assign(".Random.seed", oldSeed, envir = globalenv())
+    } else if (exists(".Random.seed", envir = globalenv(), inherits = FALSE)) {
+      rm(".Random.seed", envir = globalenv())
+    }
+  }
+}
+
+## Names of the fitted parameters that sit on a bound of a bounded ("port") fit: the data do not pin
+## them down, so the curve is not identified.
+paramsOnBound <- function(cf, lower, upper, tol = 1e-4) {
+  nm <- intersect(names(cf), names(lower))
+  span <- pmax(abs(upper[nm] - lower[nm]), .Machine$double.eps)
+  nm[abs(cf[nm] - lower[nm]) <= tol * span | abs(cf[nm] - upper[nm]) <= tol * span]
+}
+
+## A "try-error" for a model whose bounded optimum is on a bound, so editSpeciesTraits() and the AIC
+## selection treat it like any other model that was not fit.
+notIdentifiable <- function(model, onBound) {
+  msg <- paste0("Error : ", model, " optimum on parameter bound(s) ", paste(onBound, collapse = ", "),
+                ": the curve is not identifiable from these data\n")
+  structure(msg, class = "try-error",
+            condition = simpleError(trimws(sub("^Error : ", "", msg))))
+}
+
+buildModels <- function(species, psp, speciesEquiv, sppCol, minSize, q, seed = 1L) {
   if (class(q) == "list") {
     q <- q[[species]]
   }
@@ -403,16 +436,26 @@ buildModels <- function(species, psp, speciesEquiv, sppCol, minSize, q) {
                        biomass = spPlotBiomass[1], spDom = spDom[1]),
                    by = .(speciesTemp, MeasureYear, OrigPlotID1)]
 
-  ## test if there are sufficient plots to estimate traits
-  if (nrow(standData) < minSize) {
+  ## test if there are sufficient plots to estimate traits: the plot-years each curve is fitted to.
+  ## Counting the rows of `standData` counted a plot-year twice under "focal" when another species was
+  ## also co-dominant (its "Other" row is not fitted), and under "pairwise" once per species of the pair.
+  nPlotYears <- fittedPlotYears(standData)
+  if (nPlotYears < minSize) {
     GC <- "insufficient data"
     names(GC) <- species
 
-    warning("insufficient PSP data to estimate traits:\n",
-            "(have ", nrow(standData), " rows; requested minimum ", minSize, " rows)")
+    warning("insufficient PSP data to estimate traits for ", species, ": ", nPlotYears,
+            " plot-years (plot x measurement year), fewer than minimumPlots (", minSize, ")")
 
     return(GC)
   }
+
+  ## The random draws below (synthetic young stands, their spread, the fits' start values) come from
+  ## this function's own `seed`, and the caller's RNG state is restored on exit: drawn from the
+  ## simulation's RNG stream, whether a species' curve could be fit changed with anything that used
+  ## random numbers earlier in the run.
+  restoreRNG <- localSeed(seed)
+  on.exit(restoreRNG(), add = TRUE)
 
   ## By default removing the 95th percentile of age - these points are usually too scattered to produce reliable estimates
   standData <- standData[standAge < quantile(standData$standAge, probs = q/100),]
@@ -484,6 +527,7 @@ buildModels <- function(species, psp, speciesEquiv, sppCol, minSize, q) {
   message(cli::col_yellow(
     speciesForFitsMessage, ": fitting Non-linear equations (Chapman-Richards, Logistic, Gompertz)"
   ))
+  maxBoundHits <- 20L
   nlsouts <- lapply(speciesForFits, function(sp, spFitData = simData2) {
     datForFit <- spFitData[is.na(spFitData$speciesTemp) | spFitData$speciesTemp %in% sp]
     nlsoutInner <- list()
@@ -492,26 +536,46 @@ buildModels <- function(species, psp, speciesEquiv, sppCol, minSize, q) {
       plim <- models[[model]]$plim
       Alim <- models[[model]]$Alim
       klim <- models[[model]]$klim
+      ## Bounded fits: k and p within the model's own ranges, A within 0.1-2 x the largest biomass.
+      ## Unbounded, a curve the data cannot pin down (e.g. plateau already reached by the youngest
+      ## real stands) has its optimum at an extreme rate, so the fit either fails or converges by
+      ## luck of the random starts. A fit whose optimum sits on a bound is rejected below.
+      maxB <- max(simData2$biomass)
+      lower <- c(A = 0.1 * maxB, k = klim[["min"]], p = plim[["min"]])
+      upper <- c(A = 2 * maxB, k = klim[["max"]], p = plim[["max"]])
+      onBound <- character(0)
+      nBoundHits <- 0L
       for (ii in 1:700) {
         # Chapman Richards
         # https://www.srs.fs.usda.gov/pubs/gtr/gtr_srs092/gtr_srs092-068-coble.pdf
-        nlsoutInner[[model]] <- try({
+        fit <- try({
           robustbase::nlrob(as.formula(eqnChar, env = .GlobalEnv),
-                            data = datForFit, #maxit = 200,
+                            data = datForFit,
                             weights = Weights,
                             maxit = 200,
                             start = list(A = runif(1, Alim[["min"]], Alim[["max"]]),
                                          k = runif(1, klim[["min"]], klim[["max"]]),
                                          p = runif(1, plim[["min"]], plim[["max"]])
                             ),
+                            algorithm = "port", lower = lower, upper = upper,
                             trace = FALSE)
         }, silent = TRUE
         )
-        #})
-
-        if (!is(nlsoutInner[[model]], "try-error")) {
-          break
+        nlsoutInner[[model]] <- fit
+        if (!is(fit, "try-error")) {
+          onBound <- paramsOnBound(coef(fit), lower, upper)
+          if (!length(onBound)) {
+            break
+          }
+          ## another start may still find an interior optimum; give up after a few bound hits
+          nBoundHits <- nBoundHits + 1L
+          if (nBoundHits >= maxBoundHits) {
+            break
+          }
         }
+      }
+      if (length(onBound)) {
+        nlsoutInner[[model]] <- notIdentifiable(model, onBound)
       }
     }
     nlsoutInner
@@ -529,6 +593,34 @@ buildModels <- function(species, psp, speciesEquiv, sppCol, minSize, q) {
   return(sppGrowthCurves)
 }
 
+## TRUE if `GC`, an element of buildGrowthCurves()'s output, has a fitted growth curve for each of
+## its species, which editSpeciesTraits() needs to estimate traits. FALSE for "insufficient data"
+## (fewer than `minimumPlots` PSP plots) and when every model of a species failed.
+isFittedGC <- function(GC) {
+  if (!is.list(GC)) {
+    return(FALSE)
+  }
+  classesNonLinear <- unlist(lapply(GC$NonLinearModel, class))
+  !is.null(classesNonLinear) && !"try-error" %in% classesNonLinear
+}
+
+## The warning for a study area in which no species (or pair, under "pairwise") has a fitted growth
+## curve: each one, and why. `GCs` is buildGrowthCurves()'s output.
+noFittedCurvesMessage <- function(GCs, minimumPlots, studyAreaName = NA_character_) {
+  tooFew <- vapply(GCs, function(GC) identical(as.vector(GC), "insufficient data"), logical(1))
+  paste0(
+    "No growth curve could be fitted from the PSP data",
+    if (length(studyAreaName) && !is.na(studyAreaName)) paste0(" in ", studyAreaName),
+    if (any(tooFew)) paste0("; fewer than minimumPlots (", minimumPlots, ") PSP plots: ",
+                            paste(names(GCs)[tooFew], collapse = ", ")),
+    if (any(!tooFew)) paste0("; every fit failed: ",
+                             paste(names(GCs)[!tooFew], collapse = ", ")),
+    if (!length(GCs)) "; no species to fit",
+    ". Bypassing species traits estimation from PSP data, as with PSPdataTypes = 'none':",
+    " the species traits given as input are used unchanged."
+  )
+}
+
 editSpeciesTraits <- function(name, GC, traits, fT, fB, speciesEquiv, sppCol, maxBInFactorial,
                               standAge, standAgesForFitting = c(0, 150), approach) {
 
@@ -543,24 +635,18 @@ editSpeciesTraits <- function(name, GC, traits, fT, fB, speciesEquiv, sppCol, ma
   traits <- traits[species %in% name]
   ## with two species - the gc might converge for one only
   ## this structure is to catch try-errors in both pairwise and single
-  if (class(GC) == "try-error" || class(GC) == "character") {
-    message("not estimating traits for ", name, " as model was not fit. Output of fitting attempt:")
-    message(paste(GC))
-    return(NULL)
-  } else {
-    ## catch when not all models converged
-    classesNonLinear <- unlist(lapply(GC$NonLinearModel, class))
-    ## decided to allow non-converged GCs, if non-linear converged
-    if (any("try-error" %in% c(classesNonLinear)) || is.null(classesNonLinear)) {
-      msg <- if (is.null(classesNonLinear)) {
-        "NULL"
-      } else {
-        paste(GC$NonLinearModel)
-      }
-      message("not estimating traits for ", name, " as model was not fit. Output of fitting attempt:")
-      message(msg)
-      return(NULL)
+  ## (Init() bypasses trait estimation when no GC passes isFittedGC(), so the two must agree)
+  if (!isFittedGC(GC)) {
+    msg <- if (!is.list(GC)) {
+      paste(GC)
+    } else if (length(GC$NonLinearModel)) {
+      paste(GC$NonLinearModel)
+    } else {
+      "NULL"
     }
+    message("not estimating traits for ", name, " as model was not fit. Output of fitting attempt:")
+    message(msg)
+    return(NULL)
   }
 
   #under focal or pairwise, there will be two species in original data
@@ -654,4 +740,16 @@ editSpeciesTraits <- function(name, GC, traits, fT, fB, speciesEquiv, sppCol, ma
 
   gc()
   return(list(bestTraits = bestTraits, bestTraitsAll = bestTraitsAll, fullData = candFB, ll = ll))
+}
+
+## The number of plot-years (unique plot x measurement year) that buildModels() fits each curve to:
+## the smallest over the species fitted, i.e. all in `standData` except the co-dominant species that
+## the "focal" approach pools as "Other", which are not fitted. 0 if there are none.
+fittedPlotYears <- function(standData) {
+  fitted <- standData[!is.na(speciesTemp) & speciesTemp != "Other"]
+  if (nrow(fitted) == 0L) {
+    return(0L)
+  }
+  plotYears <- unique(fitted, by = c("speciesTemp", "MeasureYear", "OrigPlotID1"))
+  min(plotYears[, .N, by = "speciesTemp"]$N)
 }
