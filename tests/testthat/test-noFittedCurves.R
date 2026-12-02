@@ -1,11 +1,11 @@
 ## When no species of a study area gets a growth curve (every species below `minimumPlots`, or
-## every fit failed) there are no traits to estimate. The run used to stop in modifySpeciesTable(),
-## whose limitToSpeciesLongevity() joined an empty trait table on `species` ("non-existing
-## column(s): cols[1]='species'"). It now warns and ends as with PSPdataTypes = "none": the species
-## traits are those given as input.
+## every fit failed or was not identifiable) there are no traits to estimate. The run used to stop
+## in modifySpeciesTable(), whose limitToSpeciesLongevity() joined an empty trait table on
+## `species` ("non-existing column(s): cols[1]='species'"). It now warns and ends as with
+## PSPdataTypes = "none": the species traits are those given as input.
 
 ## Run the module on tiny inputs: the helper's factorial tables, and PSP records of 3 Alberta plots
-## where Pice_mar and Popu_tre are both co-dominant, i.e. 3 plots each, below minimumPlots 10.
+## where Pice_mar and Popu_tre are both co-dominant, i.e. 3 plot-years each, below minimumPlots 10.
 runOnTinyInputs <- function(PSPdataTypes, tmp) {
   inp <- makeModifySpeciesTableInputs()
   cdfPath <- file.path(tmp, "cohortDataFactorial.feather")
@@ -73,7 +73,7 @@ test_that("regression: a run where no species gets a growth curve ends as with P
 
   expect_match(w, "No growth curve could be fitted from the PSP data in tinyArea", fixed = TRUE,
                all = FALSE)
-  expect_match(w, "fewer than minimumPlots (10) PSP plots: Pice_mar, Popu_tre", fixed = TRUE,
+  expect_match(w, "fewer than minimumPlots (10) plot-years: Pice_mar, Popu_tre", fixed = TRUE,
                all = FALSE)
   expect_identical(simPSP$species, simNone$species)
   expect_identical(simPSP$speciesEcoregion, simNone$speciesEcoregion)
@@ -100,7 +100,7 @@ test_that("the warning names each species and why it has no growth curve", {
               Pinu_ban = list(NonLinearModel = list(Pinu_ban = failed)))
   msg <- noFittedCurvesMessage(GCs, minimumPlots = 25, studyAreaName = NA_character_)
   expect_match(msg, "fitted from the PSP data;", fixed = TRUE)
-  expect_match(msg, "fewer than minimumPlots (25) PSP plots: Pice_mar;", fixed = TRUE)
-  expect_match(msg, "every fit failed: Pinu_ban.", fixed = TRUE)
+  expect_match(msg, "fewer than minimumPlots (25) plot-years: Pice_mar;", fixed = TRUE)
+  expect_match(msg, "every fit failed or was not identifiable: Pinu_ban.", fixed = TRUE)
   expect_match(msg, "as with PSPdataTypes = 'none'", fixed = TRUE)
 })

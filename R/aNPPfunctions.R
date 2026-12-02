@@ -595,7 +595,8 @@ buildModels <- function(species, psp, speciesEquiv, sppCol, minSize, q, seed = 1
 
 ## TRUE if `GC`, an element of buildGrowthCurves()'s output, has a fitted growth curve for each of
 ## its species, which editSpeciesTraits() needs to estimate traits. FALSE for "insufficient data"
-## (fewer than `minimumPlots` PSP plots) and when every model of a species failed.
+## (fewer than `minimumPlots` plot-years) and when every model of a species failed or was not
+## identifiable.
 isFittedGC <- function(GC) {
   if (!is.list(GC)) {
     return(FALSE)
@@ -611,9 +612,9 @@ noFittedCurvesMessage <- function(GCs, minimumPlots, studyAreaName = NA_characte
   paste0(
     "No growth curve could be fitted from the PSP data",
     if (length(studyAreaName) && !is.na(studyAreaName)) paste0(" in ", studyAreaName),
-    if (any(tooFew)) paste0("; fewer than minimumPlots (", minimumPlots, ") PSP plots: ",
+    if (any(tooFew)) paste0("; fewer than minimumPlots (", minimumPlots, ") plot-years: ",
                             paste(names(GCs)[tooFew], collapse = ", ")),
-    if (any(!tooFew)) paste0("; every fit failed: ",
+    if (any(!tooFew)) paste0("; every fit failed or was not identifiable: ",
                              paste(names(GCs)[!tooFew], collapse = ", ")),
     if (!length(GCs)) "; no species to fit",
     ". Bypassing species traits estimation from PSP data, as with PSPdataTypes = 'none':",
