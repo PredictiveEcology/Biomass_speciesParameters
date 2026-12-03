@@ -11,7 +11,7 @@ defineModule(sim, list(
     person(c("Ceres"), "Barros", email = "ceres.barros@ubc.ca", role = c("ctb"))
   ),
   childModules = character(0),
-  version = list(Biomass_speciesParameters = "3.1.0.9006"),
+  version = list(Biomass_speciesParameters = "3.1.0.9007"),
   timeframe = as.POSIXlt(c(NA, NA)),
   timeunit = "year",
   citation = list("citation.bib"),
@@ -49,9 +49,10 @@ defineModule(sim, list(
                                  "LANDIS-II Biomass Succession. The per-species growth-curve parameters",
                                  "(`growthcurve`, `mortalityshape`, etc.) are written to `species` regardless.",
                                  "Default `FALSE` preserves the standard behaviour.")),
-    defineParameter("maxBInFactorial", "integer", 5000L, NA, NA,
-                    desc = paste("The arbitrary maximum biomass for the factorial simulations.",
-                                 "This is a per-species maximum within a pixel")),
+    defineParameter("maxBInFactorial", "integer", NA_integer_, NA, NA,
+                    desc = paste("The maximum biomass for the factorial simulations.",
+                                 "A single value, used as `maxB` for every species (the cap on one species' biomass in a pixel).",
+                                 "Must match `Biomass_speciesFactorial`. If `NA`, `meanEcoMaxB` (from that module) is used; if absent, the value saved beside the factorial tables, else 5000 (with a warning).")),
     defineParameter("excludeBECzonesHybridSpruce", "character", c("BWBS", "SWB"), NA, NA,
                     desc = paste("BC BEC zones whose PSPs are NOT relabelled by `mergeHybridSprucePSP`:",
                                  "the boreal zones, where 'Picea glauca' is true white spruce.")),
@@ -177,6 +178,12 @@ defineModule(sim, list(
                               "not changed.",
                               "Default is from Dominic Cyr and Yan Boulanger's applications of LANDIS-II"),
                  sourceURL = "https://raw.githubusercontent.com/dcyr/LANDIS-II_IA_generalUseFiles/master/speciesTraits.csv"),
+    expectsInput("meanEcoMaxB", "integer",
+                 desc = paste("Mean `maxB` used in the factorial when `maxBInFactorial` is `NA`;",
+                              "created by `Biomass_speciesFactorial`. If absent, the value is read from the",
+                              "`maxBFactorial_<digest>.rds` file saved beside `speciesTableFactorial_path`,",
+                              "and failing that, 5000 is used with a warning."),
+                 sourceURL = NA),
     expectsInput("speciesEcoregion", "data.table",
                  desc = paste("Table of spatially-varying species traits (`maxB`, `maxANPP`,",
                               "`establishprob`), defined by species and `ecoregionGroup`).",
@@ -322,6 +329,8 @@ Init <- function(sim) {
     }
 
     paramCheckOtherMods(sim, "maxBInFactorial")
+    maxBInFactorial <- resolveMaxBInFactorial(P(sim)$maxBInFactorial, sim$meanEcoMaxB,
+                                              sim$speciesTableFactorial_path)
     paramCheckOtherMods(sim, paramToCheck = "sppEquivCol", ifSetButDifferent = "error")
 
     ## 2025-10: removed deprecated package disk.frame, which no longer supports data.table syntax;
@@ -346,7 +355,7 @@ Init <- function(sim) {
     tempMaxB <- cohortDataFactorial |>
       dplyr::filter(pixelGroup %in% tempMaxB$pixelGroup) |>
       dplyr::group_by(pixelGroup, speciesCode) |>
-      dplyr::summarise(inflationFactor = P(sim)$maxBInFactorial / max(B)) |>
+      dplyr::summarise(inflationFactor = maxBInFactorial / max(B)) |>
       dplyr::collect()
 
     ## speciesTableFactorial sometimes doesn't have 'species' column (only 'speciesCode');
@@ -456,7 +465,7 @@ Init <- function(sim) {
       inflationFactorKey = tempMaxB,
       standAgesForFitting = P(sim)$standAgesForFitting,
       approach = P(sim)$speciesFittingApproach,
-      maxBInFactorial = P(sim)$maxBInFactorial
+      maxBInFactorial = maxBInFactorial
     ) |> Cache(
       omitArgs = c("GCs", "factorialTraits", "factorialBiomass"),
       .cacheExtra = cacheExtra,
@@ -488,6 +497,32 @@ Init <- function(sim) {
     message("P(sim)$PSPdataTypes is 'none' -- bypassing species traits estimation from PSP data.")
   }
   return(sim)
+}
+
+#' The `maxB` that the factorial was built with
+#'
+#' In order of preference: the `maxBInFactorial` parameter; `meanEcoMaxB` (from `Biomass_speciesFactorial`
+#' when it ran in this simulation); the `maxBFactorial_<digest>.rds` file that `Biomass_speciesFactorial`
+#' saves beside `speciesTableFactorial`, which is how the value is found when the saved tables are reused
+#' without running that module; otherwise 5000 (the previous default), with a warning.
+#'
+#' @param maxB the `maxBInFactorial` parameter (may be `NA`).
+#' @param meanEcoMaxB integer or `NULL`.
+#' @param speciesTablePath path of the saved `speciesTableFactorial`.
+#' @return an integer.
+resolveMaxBInFactorial <- function(maxB, meanEcoMaxB = NULL, speciesTablePath = NULL) {
+  if (!is.na(maxB)) return(as.integer(maxB))
+  if (!is.null(meanEcoMaxB)) return(as.integer(meanEcoMaxB))
+  ## only a table named as Biomass_speciesFactorial saves it has a saved maxB beside it
+  pattern <- "^speciesTableFactorial_(.*)\\.[^.]+$"
+  if (!is.null(speciesTablePath) && grepl(pattern, basename(speciesTablePath))) {
+    saved <- file.path(dirname(speciesTablePath),
+                       sub(pattern, "maxBFactorial_\\1.rds", basename(speciesTablePath)))
+    if (file.exists(saved)) return(as.integer(readRDS(saved)))
+  }
+  warning("maxBInFactorial is NA but neither `meanEcoMaxB` nor a saved maxBFactorial file was found; ",
+          "using 5000. If the factorial was built with a different maxB, the inflation factors will be wrong.")
+  5000L
 }
 
 updateSpeciesTables <- function(sim) {
@@ -545,8 +580,8 @@ Save <- function(sim) {
       speciesCode = unique(sim$sppEquiv[[P(sim)$sppEquivCol]]),
       ecoregionGroup = "x",
       establishprob = 0.5,
-      maxB = P(sim)$maxBInFactorial,
-      maxANPP = P(sim)$maxBInFactorial / 30,
+      maxB = if (is.na(P(sim)$maxBInFactorial)) 5000L else P(sim)$maxBInFactorial,
+      maxANPP = (if (is.na(P(sim)$maxBInFactorial)) 5000L else P(sim)$maxBInFactorial) / 30,
       year = 0
     )
   }
