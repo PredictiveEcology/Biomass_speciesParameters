@@ -9,4 +9,10 @@ test_that("maxBInFactorial: parameter, then meanEcoMaxB, then the saved file, th
 
   saveRDS(13998L, file.path(dir, "maxBFactorial_abc123.rds"))
   expect_identical(resolveMaxBInFactorial(NA_integer_, NULL, tablePath), 13998L)
+
+  ## a table not named speciesTableFactorial_<digest>: there is no saved file to look for
+  otherPath <- file.path(dir, "speciesTableFactorial.feather")
+  writeLines("not an rds file", otherPath)
+  expect_warning(res <- resolveMaxBInFactorial(NA_integer_, NULL, otherPath), "5000")
+  expect_identical(res, 5000L)
 })

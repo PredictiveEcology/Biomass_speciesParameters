@@ -513,10 +513,11 @@ Init <- function(sim) {
 resolveMaxBInFactorial <- function(maxB, meanEcoMaxB = NULL, speciesTablePath = NULL) {
   if (!is.na(maxB)) return(as.integer(maxB))
   if (!is.null(meanEcoMaxB)) return(as.integer(meanEcoMaxB))
-  if (!is.null(speciesTablePath)) {
+  ## only a table named as Biomass_speciesFactorial saves it has a saved maxB beside it
+  pattern <- "^speciesTableFactorial_(.*)\\.[^.]+$"
+  if (!is.null(speciesTablePath) && grepl(pattern, basename(speciesTablePath))) {
     saved <- file.path(dirname(speciesTablePath),
-                       sub("^speciesTableFactorial_(.*)\\.[^.]+$", "maxBFactorial_\\1.rds",
-                           basename(speciesTablePath)))
+                       sub(pattern, "maxBFactorial_\\1.rds", basename(speciesTablePath)))
     if (file.exists(saved)) return(as.integer(readRDS(saved)))
   }
   warning("maxBInFactorial is NA but neither `meanEcoMaxB` nor a saved maxBFactorial file was found; ",
