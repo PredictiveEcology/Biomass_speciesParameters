@@ -1,6 +1,6 @@
 ---
 title: "LandR _Biomass_speciesParameters_ Manual"
-date: "Last updated: 2026-12-02"
+date: "Last updated: 2026-12-03"
 output:
   bookdown::html_document2:
     toc: true
@@ -28,7 +28,7 @@ always_allow_html: true
 
 
 
-[![module-version-Badge](figures/moduleVersionBadge.png)](https://github.com/PredictiveEcology/Biomass_speciesParameters66392d695e955750ebf438c6e93051a848ebf7c1)
+[![module-version-Badge](figures/moduleVersionBadge.png)](https://github.com/PredictiveEcology/Biomass_speciesParametersc3fa7847233c8e700ae5f7b952e61aa24bfe82cf)
 
 [![Issues-badge](figures/issuesBadge.png)](https://github.com/PredictiveEcology/Biomass_speciesParameters/issues)
 
@@ -79,7 +79,7 @@ data/calibration module that does so (e.g., *Biomass_borealDataPrep*). However
 it can be used stand-alone in an initial developmental phase for easier
 inspection of the statistical calibration procedure employed.
 
-As of December 02, 2026, the *raw* PSP data used in this
+As of December 03, 2026, the *raw* PSP data used in this
 module is not freely available, and data sharing agreements must be obtained
 from the governments of some provinces (e.g., SK and AB) to obtain it. However, the *processed and
 anonymized* PSP data is provided via a Google Drive folder accessed
@@ -504,6 +504,12 @@ determining the geographic extent of the PSP data.
    <td style="text-align:left;"> https://raw.githubusercontent.com/dcyr/LANDIS-II_IA_generalUseFiles/master/speciesTraits.csv </td>
   </tr>
   <tr>
+   <td style="text-align:left;"> meanEcoMaxB </td>
+   <td style="text-align:left;"> integer </td>
+   <td style="text-align:left;"> Mean `maxB` used in the factorial when `maxBInFactorial` is `NA`; created by `Biomass_speciesFactorial`. If absent, the value is read from the `maxBFactorial_&lt;digest&gt;.rds` file saved beside `speciesTableFactorial_path`, and failing that, 5000 is used with a warning. </td>
+   <td style="text-align:left;"> NA </td>
+  </tr>
+  <tr>
    <td style="text-align:left;"> speciesEcoregion </td>
    <td style="text-align:left;"> data.table </td>
    <td style="text-align:left;"> Table of spatially-varying species traits (`maxB`, `maxANPP`, `establishprob`), defined by species and `ecoregionGroup`). Defaults to a dummy table based on dummy data of biomass, age, ecoregion and land cover class. </td>
@@ -616,10 +622,10 @@ because the default will attempt to use PSP data that may be inaccessible
   <tr>
    <td style="text-align:left;"> maxBInFactorial </td>
    <td style="text-align:left;"> integer </td>
-   <td style="text-align:left;"> 5000 </td>
    <td style="text-align:left;"> NA </td>
    <td style="text-align:left;"> NA </td>
-   <td style="text-align:left;"> The arbitrary maximum biomass for the factorial simulations. This is a per-species maximum within a pixel </td>
+   <td style="text-align:left;"> NA </td>
+   <td style="text-align:left;"> The maximum biomass for the factorial simulations. A single value, used as `maxB` for every species (the cap on one species' biomass in a pixel). Must match `Biomass_speciesFactorial`. If `NA`, `meanEcoMaxB` (from that module) is used; if absent, the value saved beside the factorial tables, else 5000 (with a warning). </td>
    <td style="text-align:left;"> TRUE </td>
   </tr>
   <tr>
@@ -936,7 +942,7 @@ Table \@ref(tab:eventObjects-Biomass-speciesParameters) lists, for each object, 
   </tr>
  </thead>
 <tbody>
-  <tr grouplength="9"><td colspan="3" style="border-bottom: 1px solid;"><strong>Inputs</strong></td></tr>
+  <tr grouplength="10"><td colspan="3" style="border-bottom: 1px solid;"><strong>Inputs</strong></td></tr>
 <tr>
    <td style="text-align:left;padding-left: 2em;" indentlevel="1"> BECzonesBC </td>
    <td style="text-align:left;">  </td>
@@ -945,6 +951,11 @@ Table \@ref(tab:eventObjects-Biomass-speciesParameters) lists, for each object, 
   <tr>
    <td style="text-align:left;padding-left: 2em;" indentlevel="1"> cohortDataFactorial_path </td>
    <td style="text-align:left;"> .inputObjects (default) </td>
+   <td style="text-align:left;"> init: Init() </td>
+  </tr>
+  <tr>
+   <td style="text-align:left;padding-left: 2em;" indentlevel="1"> meanEcoMaxB </td>
+   <td style="text-align:left;">  </td>
    <td style="text-align:left;"> init: Init() </td>
   </tr>
   <tr>
